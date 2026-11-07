@@ -1,4 +1,3 @@
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -12,6 +11,7 @@ const {
   mockMessageUpdate,
   mockConversationUpdate,
   mockInterpretTicketMessage,
+  mockResolveKnowledgeAnswer,
 } = vi.hoisted(() => ({
   mockFindFirst: vi.fn(),
   mockUpdateMany: vi.fn(),
@@ -23,6 +23,7 @@ const {
   mockMessageUpdate: vi.fn(),
   mockConversationUpdate: vi.fn(),
   mockInterpretTicketMessage: vi.fn(),
+  mockResolveKnowledgeAnswer: vi.fn(),
 }));
 
 vi.mock("../../db/prisma", () => ({
@@ -39,6 +40,10 @@ vi.mock("../../services/ticket-ai-assistant", () => ({
   interpretTicketMessage: mockInterpretTicketMessage,
 }));
 
+vi.mock("../../services/knowledge-base-answer", () => ({
+  resolveKnowledgeAnswer: mockResolveKnowledgeAnswer,
+}));
+
 import { processAgentMessage } from "./process-agent-message";
 
 describe("processAgentMessage", () => {
@@ -47,7 +52,8 @@ describe("processAgentMessage", () => {
 
   const modelInterpretation = {
     intent: "UNKNOWN" as const,
-    understanding: "O funcionário relatou uma situação que precisa de esclarecimento.",
+    understanding:
+      "O funcionário relatou uma situação que precisa de esclarecimento.",
     confidence: 0.95,
     justification: "Não foi possível identificar uma intenção específica.",
     clarificationQuestion: "Poderia explicar melhor o que aconteceu?",
@@ -106,9 +112,11 @@ describe("processAgentMessage", () => {
     mockMessageUpdate.mockResolvedValue({});
     mockConversationUpdate.mockResolvedValue({});
 
-    mockInterpretTicketMessage.mockResolvedValue(
-      modelInterpretation,
-    );
+    mockInterpretTicketMessage.mockResolvedValue(modelInterpretation);
+
+    mockResolveKnowledgeAnswer.mockResolvedValue({
+      status: "NOT_FOUND",
+    });
   });
 
   it("retorna NOT_FOUND quando a mensagem nao existe", async () => {
@@ -218,6 +226,203 @@ describe("processAgentMessage", () => {
       where: { id: conversationId },
       data: {
         lastMessageAt: expect.any(Date),
+      },
+    });
+  });
+
+  it("consulta a central de ajuda e responde quando encontra um artigo aplicavel", async () => {
+    const employeeMessage = "Estou com erro 809 na VPN do Windows 10.";
+
+    mockFindFirst.mockResolvedValue({
+      id: messageId,
+      content: employeeMessage,
+      processingStatus: "PENDING",
+      conversation: {
+        id: conversationId,
+        status: "ACTIVE",
+        deletedAt: null,
+      },
+    });
+
+    mockInterpretTicketMessage.mockResolvedValueOnce({
+      ...modelInterpretation,
+      intent: "KNOWLEDGE_QUERY",
+      understanding:
+        "O funcionário precisa de orientação sobre o erro 809 da VPN.",
+      clarificationQuestion: null,
+    });
+
+    mockResolveKnowledgeAnswer.mockReturnValue({
+      status: "ANSWER",
+      articleId: "VPN-001",
+      title: "Erro 809 na VPN",
+      content:
+        "Reinstale o cliente VPN pelo portal e reinicie o computador.",
+    });
+
+    const result = await processAgentMessage({
+      conversationId,
+      messageId,
+    });
+
+    expect(mockInterpretTicketMessage).toHaveBeenCalledWith(employeeMessage);
+
+    expect(mockDecisionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        intent: "KNOWLEDGE_QUERY",
+        action: "ANSWER_FROM_KNOWLEDGE",
+        outcome: "KNOWLEDGE_ARTICLE_FOUND",
+      }),
+    });
+
+    expect(result).toEqual({
+      status: "PROCESSED",
+      action: "ANSWER_FROM_KNOWLEDGE",
+    });
+
+    expect(mockResolveKnowledgeAnswer).toHaveBeenCalledWith(employeeMessage);
+
+    expect(mockMessageCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        conversationId,
+        senderType: "AGENT",
+        content: expect.stringContaining(
+          "Reinstale o cliente VPN pelo portal e reinicie o computador.",
+        ),
+      }),
+      select: {
+        id: true,
+      },
+    });
+  });
+
+  it("solicita esclarecimento quando a central precisa identificar o sistema operacional", async () => {
+    mockInterpretTicketMessage.mockResolvedValueOnce({
+      ...modelInterpretation,
+      intent: "KNOWLEDGE_QUERY",
+      understanding: "O funcionário precisa de ajuda com a VPN.",
+      clarificationQuestion: null,
+    });
+
+    mockResolveKnowledgeAnswer.mockReturnValue({
+      status: "NEEDS_CLARIFICATION",
+      articleId: "VPN-001",
+      question: "Você utiliza Windows 10 ou Windows 11?",
+    });
+
+    const result = await processAgentMessage({
+      conversationId,
+      messageId,
+    });
+
+    expect(mockDecisionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        intent: "KNOWLEDGE_QUERY",
+        action: "ANSWER_FROM_KNOWLEDGE",
+        outcome: "KNOWLEDGE_CLARIFICATION_REQUIRED",
+      }),
+    });
+
+    expect(result).toEqual({
+      status: "PROCESSED",
+      action: "ANSWER_FROM_KNOWLEDGE",
+    });
+
+    expect(mockMessageCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        senderType: "AGENT",
+        content: "Você utiliza Windows 10 ou Windows 11?",
+      }),
+      select: {
+        id: true,
+      },
+    });
+  });
+
+  it("orienta a abertura de chamado quando o artigo nao se aplica ao sistema operacional", async () => {
+    mockInterpretTicketMessage.mockResolvedValueOnce({
+      ...modelInterpretation,
+      intent: "KNOWLEDGE_QUERY",
+      understanding: "O funcionário relatou erro de VPN no Windows 11.",
+      clarificationQuestion: null,
+    });
+
+    mockResolveKnowledgeAnswer.mockReturnValue({
+      status: "NOT_APPLICABLE",
+      articleId: "VPN-001",
+      message:
+        "Este procedimento é válido somente para Windows 10. Recomendo abrir um chamado com o Service Desk.",
+    });
+
+    const result = await processAgentMessage({
+      conversationId,
+      messageId,
+    });
+
+    expect(mockDecisionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        intent: "KNOWLEDGE_QUERY",
+        action: "ANSWER_FROM_KNOWLEDGE",
+        outcome: "KNOWLEDGE_ARTICLE_NOT_APPLICABLE",
+      }),
+    });
+
+    expect(result).toEqual({
+      status: "PROCESSED",
+      action: "ANSWER_FROM_KNOWLEDGE",
+    });
+
+    expect(mockMessageCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        senderType: "AGENT",
+        content: expect.stringContaining(
+          "Este procedimento é válido somente para Windows 10.",
+        ),
+      }),
+      select: {
+        id: true,
+      },
+    });
+  });
+
+  it("orienta o funcionario quando nenhum artigo e encontrado", async () => {
+    mockInterpretTicketMessage.mockResolvedValueOnce({
+      ...modelInterpretation,
+      intent: "KNOWLEDGE_QUERY",
+      understanding:
+        "O funcionário possui uma dúvida sem artigo correspondente.",
+      clarificationQuestion: null,
+    });
+
+    mockResolveKnowledgeAnswer.mockReturnValue({
+      status: "NOT_FOUND",
+    });
+
+    const result = await processAgentMessage({
+      conversationId,
+      messageId,
+    });
+
+    expect(mockDecisionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        intent: "KNOWLEDGE_QUERY",
+        action: "ANSWER_FROM_KNOWLEDGE",
+        outcome: "KNOWLEDGE_ARTICLE_NOT_FOUND",
+      }),
+    });
+
+    expect(result).toEqual({
+      status: "PROCESSED",
+      action: "ANSWER_FROM_KNOWLEDGE",
+    });
+
+    expect(mockMessageCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        senderType: "AGENT",
+        content: expect.stringContaining("abrir um chamado"),
+      }),
+      select: {
+        id: true,
       },
     });
   });

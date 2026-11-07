@@ -1,5 +1,6 @@
 import { prisma } from "../../db/prisma";
 import { interpretTicketMessage } from "../../services/ticket-ai-assistant";
+import { resolveKnowledgeAnswer } from "../../services/knowledge-base-answer";
 import { orchestrateAgent } from "./orchestrate-agent";
 import type { AgentInterpretation } from "../../../types/agent";
 
@@ -13,58 +14,99 @@ type ProcessAgentMessageResult =
   | { status: "SKIPPED"; reason: string }
   | { status: "NOT_FOUND" };
 
+interface AgentResponse {
+  content: string;
+  outcome: string;
+}
+
 function buildAgentResponse(
   interpretation: AgentInterpretation,
-): string {
+  originalMessage: string,
+): AgentResponse {
   switch (interpretation.action) {
     case "ASK_CLARIFICATION":
-      return (
-        interpretation.clarificationQuestion ??
-        "Não consegui compreender completamente sua solicitação. Poderia explicar um pouco melhor?"
-      );
+      return {
+        content:
+          interpretation.clarificationQuestion ??
+          "Não consegui compreender completamente sua solicitação. Poderia explicar um pouco melhor?",
+        outcome: "RESPONSE_SENT",
+      };
 
     case "REDIRECT_OUT_OF_SCOPE":
-      return (
-        "Posso ajudar com solicitações relacionadas à área de TI. " +
-        "Para esse assunto, procure o setor responsável pelo atendimento."
-      );
+      return {
+        content:
+          "Posso ajudar com solicitações relacionadas à área de TI. " +
+          "Para esse assunto, procure o setor responsável pelo atendimento.",
+        outcome: "RESPONSE_SENT",
+      };
 
-    case "ANSWER_FROM_KNOWLEDGE":
-      return (
-        "Entendi sua dúvida, mas ainda não consegui consultar a central de ajuda " +
-        "para localizar uma orientação confiável. Poderia aguardar enquanto essa etapa é concluída?"
-      );
+    case "ANSWER_FROM_KNOWLEDGE": {
+      const result = resolveKnowledgeAnswer(originalMessage);
+
+      switch (result.status) {
+        case "ANSWER":
+          return {
+            content:
+              `Encontrei esta orientação na central de ajuda: **${result.articleTitle}**\n\n` +
+              result.content,
+            outcome: "KNOWLEDGE_ARTICLE_FOUND",
+          };
+
+        case "NEEDS_CLARIFICATION":
+          return {
+            content: result.question,
+            outcome: "KNOWLEDGE_CLARIFICATION_REQUIRED",
+          };
+
+        case "NOT_APPLICABLE":
+          return {
+            content: result.message,
+            outcome: "KNOWLEDGE_ARTICLE_NOT_APPLICABLE",
+          };
+
+        case "NOT_FOUND":
+          return {
+            content:
+              "Não encontrei uma orientação correspondente na central de ajuda. " +
+              "Para evitar passar uma instrução incorreta, recomendo abrir um chamado " +
+              "para o Service Desk.",
+            outcome: "KNOWLEDGE_ARTICLE_NOT_FOUND",
+          };
+      }
+    }
 
     case "LIST_TICKETS":
-      return (
-        "Entendi que você deseja consultar seus chamados. " +
-        "Essa consulta ainda não está disponível nesta etapa do atendimento."
-      );
+      return {
+        content:
+          "Entendi que você deseja consultar seus chamados. " +
+          "Essa consulta ainda não está disponível nesta etapa do atendimento.",
+        outcome: "RESPONSE_SENT",
+      };
 
     case "PREPARE_TICKET":
-      return (
-        "Entendi que você deseja abrir um chamado. " +
-        "A preparação e a confirmação do chamado ainda não estão disponíveis nesta etapa."
-      );
+      return {
+        content:
+          "Entendi que você deseja abrir um chamado. " +
+          "A preparação e a confirmação do chamado ainda não estão disponíveis nesta etapa.",
+        outcome: "RESPONSE_SENT",
+      };
 
     case "PREPARE_TICKET_UPDATE":
-      return (
-        "Entendi que você deseja atualizar um chamado. " +
-        "A preparação e a confirmação dessa alteração ainda não estão disponíveis nesta etapa."
-      );
+      return {
+        content:
+          "Entendi que você deseja atualizar um chamado. " +
+          "A preparação e a confirmação dessa alteração ainda não estão disponíveis nesta etapa.",
+        outcome: "RESPONSE_SENT",
+      };
 
     case "TRANSFER_TO_ANALYST":
-      return (
-        "Entendi que você precisa de atendimento humano. " +
-        "A transferência para um analista ainda não está disponível nesta etapa. " +
-        "Sua solicitação não foi encaminhada."
-      );
-
-    case "ASK_CLARIFICATION":
-      return (
-        interpretation.clarificationQuestion ??
-        "Poderia explicar um pouco melhor o que você precisa?"
-      );
+      return {
+        content:
+          "Entendi que você precisa de atendimento humano. " +
+          "A transferência para um analista ainda não está disponível nesta etapa. " +
+          "Sua solicitação não foi encaminhada.",
+        outcome: "RESPONSE_SENT",
+      };
   }
 }
 
@@ -126,12 +168,14 @@ export async function processAgentMessage({
   }
 
   try {
-    const modelInterpretation = await interpretTicketMessage(
-      message.content,
-    );
+    const modelInterpretation = await interpretTicketMessage(message.content);
 
     const interpretation = orchestrateAgent(modelInterpretation);
-    const responseContent = buildAgentResponse(interpretation);
+
+    const agentResponse = buildAgentResponse(
+      interpretation,
+      message.content,
+    );
 
     const result = await prisma.$transaction(
       async (transaction) => {
@@ -184,7 +228,7 @@ export async function processAgentMessage({
             action: interpretation.action,
             confidence: interpretation.confidence,
             justification: interpretation.justification,
-            outcome: "RESPONSE_SENT",
+            outcome: agentResponse.outcome,
             modelVersion:
               process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
             promptVersion:
@@ -197,7 +241,7 @@ export async function processAgentMessage({
             conversationId,
             senderType: "AGENT",
             senderEmployeeId: null,
-            content: responseContent,
+            content: agentResponse.content,
             processingStatus: "NOT_REQUIRED",
           },
           select: {
