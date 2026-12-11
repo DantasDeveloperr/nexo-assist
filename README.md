@@ -1,90 +1,133 @@
 # Nexo Assist — AI-Powered IT Service Desk
 
-Nexo Assist is a technical challenge project focused on building an AI-powered IT service desk assistant. It helps employees troubleshoot IT issues, consult tickets, and request IT services through a conversational interface.
+O **Nexo Assist** é uma aplicação de Service Desk de TI com um agente conversacional de IA. O objetivo é permitir que colaboradores consultem orientações da base de conhecimento, acompanhem e solicitem operações relacionadas a chamados, e recebam encaminhamento para atendimento humano quando necessário.
 
-The project emphasizes reliable decision-making, transparent actions, privacy, and clear separation between the AI agent and the ticket management system.
+O projeto foi desenhado para um cenário corporativo de aproximadamente 2.000 funcionários, com foco em **tomada de decisão confiável, transparência das ações do agente, privacidade e clara separação entre a IA e o sistema de chamados**.
 
-## Project Status
+---
 
-**Current stage:** Project foundation and documentation.
+## 🚦 Status do Projeto
 
-The Next.js application has been initialized with TypeScript strict mode, the development environment has been tested, and the repository has been published to GitHub.
+**Estágio atual:** Backend e Agente validados (Auditoria concluída com 258 testes passando). Front-end do Chat em desenvolvimento.
 
-Planned features are not considered implemented until they have been developed and tested.
+A base do sistema está construída e testada, incluindo autenticação, operações de chamados (CRUD), regras de SLA, prevenção de duplicidade, transferência para analista e a orquestração do agente de IA. O ambiente de desenvolvimento foi reproduzido do zero com sucesso.
 
-## Planned Features
+---
 
-- Employee login and isolated access to personal tickets.
-- Conversational IT support powered by Google Gemini.
-- IT knowledge base with sample help articles.
-- Ticket creation, consultation, updating, and reopening.
-- Confirmation before creating or modifying tickets.
-- Rule-based priority classification and SLA calculation.
-- Duplicate ticket detection.
-- Human handoff with explicit conversation states.
-- Decision transparency through structured action logs.
-- Persistent storage for tickets, conversations, and state.
-- Automated tests and documented execution instructions.
+## 🛠️ Stack Tecnológica (Realidade do Código)
 
-## Technology Stack
+- **Next.js 16 (App Router)** e **React** — Framework web e interface.
+- **TypeScript 5 (Strict)** — Tipagem estática para segurança.
+- **Tailwind CSS 4** — Estilização.
+- **Google Gemini (`@google/genai`)** — Provedor do modelo de linguagem.
+- **Prisma 7 + SQLite** — ORM e banco de dados relacional (ambiente de desenvolvimento).
+- **Zod** — Validação de esquemas e dados.
+- **bcryptjs / jose** — Hash de senhas e sessões seguras via JWT.
+- **Vitest** — Testes automatizados.
 
-- **Next.js** — application framework and server-side endpoints.
-- **React** — interactive user interface.
-- **TypeScript** — static typing and strict type checking.
-- **Google Gemini** — planned language model provider.
-- **Mastra** — planned agent orchestration framework.
-- **Database and ORM** — to be selected and configured during implementation.
+---
 
-The final technology choices may be adjusted when compatibility, persistence, and deployment requirements are validated.
+## 🏛️ Arquitetura e Princípios
 
-## Architecture Principles
+A arquitetura foi desenhada para separar responsabilidades e garantir que as regras de negócio não dependam exclusivamente da IA:
 
-1. **Separation of responsibilities:** the interface, AI agent, ticket service, and persistence layer have distinct responsibilities.
-2. **Server-side secrets:** API keys must never be exposed to the browser or committed to Git.
-3. **Validated actions:** the agent cannot claim a ticket was created or updated unless the ticket service confirms the operation.
-4. **Explicit confirmation:** ticket creation and updates require employee confirmation.
-5. **Deterministic business rules:** ticket priority, SLA, duplicate detection, and authorization are enforced by application logic rather than delegated entirely to the language model.
-6. **Privacy by design:** employees can access only their own tickets.
-7. **Controlled human handoff:** once a conversation is waiting for or being handled by an analyst, the AI must not respond until the conversation is explicitly released.
-8. **Observable decisions:** the application records structured information about the agent's intent, actions, results, and explanations without exposing private internal reasoning.
+- **Separação de Camadas:** Interface (`src/app`), Agente/Casos de Uso (`src/server/application/agent`), Serviços de Domínio (`src/server/services`) e Persistência (`src/server/db` + `prisma/`).
+- **Segredos no Servidor:** Chaves de API (Gemini) e credenciais nunca são expostas no browser.
+- **Ações Validadas:** O agente não pode afirmar que um chamado foi criado sem que o serviço de chamados confirme a operação.
+- **Confirmação Explícita:** Criação e atualização de chamados exigem a confirmação do funcionário.
+- **Regras Determinísticas:** Prioridade, SLA, duplicidade e autorização são controlados pela aplicação, não pelo LLM.
+- **Privacidade por Design:** Funcionários só acessam os próprios chamados (prevenção de IDOR).
+- **Handoff Humano Controlado:** Quando a conversa entra em estado de "Aguardando analista", a IA pausa até ser liberada.
+- **Transparência Observável:** Cada resposta do agente gera um `trace` (intenção, confiança, justificativa e resultado) que é salvo no banco e retornado à API, permitindo auditoria.
 
-## Getting Started
+---
 
-### Prerequisites
+## 🚀 Como Rodar o Projeto
 
-- Node.js compatible with the installed Next.js version.
-- npm.
+### Pré-requisitos
+- **Node.js** (versão 22.x recomendada; o projeto foi testado com o Node 26 e o build do Next.js exige versão mínima 20.9).
+- **npm** (ou outro gerenciador de pacotes).
+- **Python** (necessário para compilar o `better-sqlite3` no Windows, caso o instalador do npm não encontre binários pré-compilados).
 
-### Install dependencies
+### Instalação
 
-```bash
+1. Clone o repositório:
+   ```bash
+   git clone https://github.com/DantasDeveloperr/nexo-assist.git
+   cd nexo-assist
+
+---
+
+### Instale as dependências:
+
+   bash
 npm install
-```
 
-### Start the development server
+---
 
-```bash
+
+### Gere o Prisma Client e sincronize o banco:
+
+   bash
+npx prisma generate
+npx prisma db push
+
+---
+
+### Rode o servidor de desenvolvimento:
+
+  bash
 npm run dev
-```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Rode o servidor de desenvolvimento:
+Acesse http://localhost:3000 no seu navegador.
 
-### Environment variables
+---
 
-Secrets and local configuration will be documented in `.env.example` as the corresponding integrations are implemented.
+🧪 Testes e Qualidade
+O projeto conta com uma suíte robusta de testes automatizados que cobre as regras de negócio, operações de chamados, fronteiras de autorização, transições de estado da conversa e tratamento de erros.
 
-Never commit `.env.local` or actual API keys to version control.
+Para rodar a suíte completa:
 
-## Quality Assurance
+bash
+npm test
+Status atual: 25 arquivos de teste, 258 testes passando.
 
-The project will include tests for business rules, ticket operations, authorization boundaries, conversation state transitions, and error handling.
+Para verificar a integridade do build de produção (TypeScript e otimização):
 
-Manual verification will also cover loading states, failures, confirmation flows, and human handoff.
+bash
+npm run build
+🗺️ O que foi feito vs. O que falta
+Concluído (Testado)
+☑ Configuração do ambiente Next.js, TypeScript Strict e Tailwind.
+☑ Autenticação (login/logout com cookies e sessão JWT).
+☑ Operações de chamados (CRUD, listagem).
+☑ Classificação de solicitação (INC/REQ) e categorias.
+☑ Regras de prioridade e cálculo de SLA.
+☑ Prevenção de duplicidade e reabertura (até 7 dias).
+☑ Orquestração do agente com Google Gemini.
+☑ Estrutura de decisão transparente (tabela agentDecision).
+☑ Base de conhecimento (mock com artigos de ajuda).
+☑ Limite de mensagens por sessão (marcador de autoria).
+☑ Testes unitários e de integração (258 testes).
+Em andamento / Pendente
+□ Interface do Chat do Funcionário (telas do protótipo).
+□ Console do Analista (fila de transferências e assunção de atendimento).
+□ Refinamento dos estados de UI (loading, erro, confirmação).
+□ Deploy público (com proteção de chaves e rate limiting).
+□ Documentação final de trade-offs e decisões de arquitetura.
+⚖️ Trade-offs e Próximos Passos
+Banco de Dados: O SQLite foi escolhido para agilizar o desenvolvimento e os testes locais. Para produção, a recomendação é migrar para PostgreSQL (compatível com o Prisma) para suportar concorrência e escala.
 
-## Trade-offs and Future Improvements
+Autenticação: A implementação atual usa cookies de sessão e JWT. Para produção, seria necessário integrar com um provedor de identidade corporativo (SSO/Active Directory) e adicionar proteção CSRF explícita.
 
-The implementation will prioritize a reliable local prototype, clear business rules, and maintainable architecture. Production deployment, stronger authentication, monitoring, rate limiting, and a production-grade database can be added or expanded as the project evolves.
+Observabilidade: Os logs e o trace das decisões do agente já são gravados. Em produção, seria ideal enviar esses dados para uma ferramenta de monitoramento (ex: Datadog, Sentry).
 
-## Repository
+Deploy: A aplicação está pronta para deploy em plataformas como Vercel ou Railway. A configuração incluiria a definição de variáveis de ambiente seguras e limites de uso para evitar abusos de API.
 
-[GitHub — Nexo Assist](https://github.com/DantasDeveloperr/nexo-assist)
+📄 Documentação Adicional
+O PRD original e as regras de negócio do desafio estão documentados em docs/.
+
+Para detalhes sobre a arquitetura do agente, veja src/server/application/agent/.
+
+### Desenvolvido por: Adriano Dantas
