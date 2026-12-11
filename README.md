@@ -1,4 +1,4 @@
-# Nexo Assist — AI-Powered IT Service Desk
+# Nexo Assist — O Agent do Service Desk
 
 O **Nexo Assist** é uma aplicação de Service Desk de TI com um agente conversacional de IA. O objetivo é permitir que colaboradores consultem orientações da base de conhecimento, acompanhem e solicitem operações relacionadas a chamados, e recebam encaminhamento para atendimento humano quando necessário.
 
@@ -84,7 +84,7 @@ Acesse http://localhost:3000 no seu navegador.
 
 ---
 
-🧪 Testes e Qualidade
+## 🧪 Testes e Qualidade
 O projeto conta com uma suíte robusta de testes automatizados que cobre as regras de negócio, operações de chamados, fronteiras de autorização, transições de estado da conversa e tratamento de erros.
 
 Para rodar a suíte completa:
@@ -97,7 +97,7 @@ Para verificar a integridade do build de produção (TypeScript e otimização):
 
 bash
 npm run build
-🗺️ O que foi feito vs. O que falta
+## 🗺️ O que foi feito vs. O que falta
 Concluído (Testado)
 ☑ Configuração do ambiente Next.js, TypeScript Strict e Tailwind.
 ☑ Autenticação (login/logout com cookies e sessão JWT).
@@ -116,7 +116,7 @@ Em andamento / Pendente
 □ Refinamento dos estados de UI (loading, erro, confirmação).
 □ Deploy público (com proteção de chaves e rate limiting).
 □ Documentação final de trade-offs e decisões de arquitetura.
-⚖️ Trade-offs e Próximos Passos
+## ⚖️ Trade-offs e Próximos Passos
 Banco de Dados: O SQLite foi escolhido para agilizar o desenvolvimento e os testes locais. Para produção, a recomendação é migrar para PostgreSQL (compatível com o Prisma) para suportar concorrência e escala.
 
 Autenticação: A implementação atual usa cookies de sessão e JWT. Para produção, seria necessário integrar com um provedor de identidade corporativo (SSO/Active Directory) e adicionar proteção CSRF explícita.
@@ -125,9 +125,9 @@ Observabilidade: Os logs e o trace das decisões do agente já são gravados. Em
 
 Deploy: A aplicação está pronta para deploy em plataformas como Vercel ou Railway. A configuração incluiria a definição de variáveis de ambiente seguras e limites de uso para evitar abusos de API.
 
-📄 Documentação Adicional
+## 📄 Documentação Adicional
 O PRD original e as regras de negócio do desafio estão documentados em docs/.
 
 Para detalhes sobre a arquitetura do agente, veja src/server/application/agent/.
 
-### Desenvolvido por: Adriano Dantas
+## Desenvolvido por: Adriano Dantas
