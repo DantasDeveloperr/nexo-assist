@@ -1,15 +1,11 @@
-
 import { NextResponse } from "next/server";
-
 import { getAuthenticatedEmployee } from "../../../../../server/auth/current-employee";
 import { sendMessage } from "../../../../../server/application/conversations/send-message";
 import { processAgentMessage } from "../../../../../server/application/agent/process-agent-message";
 import { sendMessageSchema } from "../../../../../server/schemas/message-schema";
 
 interface RouteContext {
-  params: Promise<{
-    conversationId: string;
-  }>;
+  params: Promise<{ conversationId: string }>;
 }
 
 export async function POST(
@@ -44,10 +40,7 @@ export async function POST(
       );
     }
 
-    const result = await sendMessage(
-      employee.id,
-      validation.data,
-    );
+    const result = await sendMessage(employee.id, validation.data);
 
     if (result.outcome === "NOT_FOUND") {
       return NextResponse.json(
@@ -59,8 +52,7 @@ export async function POST(
     if (result.outcome === "CLOSED") {
       return NextResponse.json(
         {
-          error:
-            "Não é possível enviar mensagens para uma conversa encerrada.",
+          error: "Não é possível enviar mensagens para uma conversa encerrada.",
         },
         { status: 409 },
       );
@@ -69,8 +61,7 @@ export async function POST(
     if (result.outcome === "MESSAGE_LIMIT_REACHED") {
       return NextResponse.json(
         {
-          error:
-            "O limite de 31 mensagens desta conversa foi atingido.",
+          error: "O limite de 31 mensagens desta conversa foi atingido.",
         },
         { status: 409 },
       );
@@ -81,6 +72,13 @@ export async function POST(
           status: "PROCESSED" | "SKIPPED" | "FAILED" | "NOT_FOUND";
           action?: string;
           reason?: string;
+          trace?: {
+            intent: string;
+            understanding: string;
+            confidence: number;
+            justification: string;
+            outcome: string;
+          };
         }
       = {
         status: "FAILED",
@@ -95,16 +93,16 @@ export async function POST(
       agentProcessing = {
         status: processingResult.status,
         ...(processingResult.status === "PROCESSED"
-          ? { action: processingResult.action }
+          ? {
+              action: processingResult.action,
+              trace: processingResult.trace,
+            }
           : processingResult.status === "SKIPPED"
             ? { reason: processingResult.reason }
             : {}),
       };
     } catch (error) {
-      console.error(
-        "Erro ao processar mensagem com o agente:",
-        error,
-      );
+      console.error("Erro ao processar mensagem com o agente:", error);
     }
 
     return NextResponse.json(
@@ -112,6 +110,11 @@ export async function POST(
         message: "Mensagem enviada com sucesso.",
         data: result.message,
         agentProcessing,
+        // Adicionando o trace no nível raiz para facilitar o front
+        trace:
+          agentProcessing.status === "PROCESSED"
+            ? agentProcessing.trace
+            : null,
       },
       { status: 201 },
     );

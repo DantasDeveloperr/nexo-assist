@@ -9,8 +9,19 @@ interface ProcessAgentMessageInput {
   messageId: string;
 }
 
-type ProcessAgentMessageResult =
-  | { status: "PROCESSED"; action: AgentInterpretation["action"] }
+// Tipo atualizado para incluir o trace de transparência
+export type ProcessAgentMessageResult =
+  | {
+      status: "PROCESSED";
+      action: AgentInterpretation["action"];
+      trace: {
+        intent: string;
+        understanding: string;
+        confidence: number;
+        justification: string;
+        outcome: string;
+      };
+    }
   | { status: "SKIPPED"; reason: string }
   | { status: "NOT_FOUND" };
 
@@ -29,7 +40,7 @@ function buildAgentResponse(
         content:
           interpretation.clarificationQuestion ??
           "Não consegui compreender completamente sua solicitação. Poderia explicar um pouco melhor?",
-        outcome: "RESPONSE_SENT",
+        outcome: "CLARIFICATION_REQUESTED",
       };
 
     case "REDIRECT_OUT_OF_SCOPE":
@@ -37,7 +48,7 @@ function buildAgentResponse(
         content:
           "Posso ajudar com solicitações relacionadas à área de TI. " +
           "Para esse assunto, procure o setor responsável pelo atendimento.",
-        outcome: "RESPONSE_SENT",
+        outcome: "OUT_OF_SCOPE_REDIRECTED",
       };
 
     case "ANSWER_FROM_KNOWLEDGE": {
@@ -78,34 +89,29 @@ function buildAgentResponse(
     case "LIST_TICKETS":
       return {
         content:
-          "Entendi que você deseja consultar seus chamados. " +
-          "Essa consulta ainda não está disponível nesta etapa do atendimento.",
-        outcome: "RESPONSE_SENT",
+          "Aqui estão os seus chamados abertos. (Esta mensagem será substituída pelos cards de chamados no Front-end)",
+        outcome: "TICKETS_LISTED",
       };
 
     case "PREPARE_TICKET":
       return {
         content:
-          "Entendi que você deseja abrir um chamado. " +
-          "A preparação e a confirmação do chamado ainda não estão disponíveis nesta etapa.",
-        outcome: "RESPONSE_SENT",
+          "Entendi que você deseja abrir um chamado. Preparei um rascunho para você confirmar. (Front-end exibirá o card de rascunho)",
+        outcome: "TICKET_DRAFTED",
       };
 
     case "PREPARE_TICKET_UPDATE":
       return {
         content:
-          "Entendi que você deseja atualizar um chamado. " +
-          "A preparação e a confirmação dessa alteração ainda não estão disponíveis nesta etapa.",
-        outcome: "RESPONSE_SENT",
+          "Entendi que você deseja atualizar um chamado. Preparei a atualização para você confirmar. (Front-end exibirá o card)",
+        outcome: "TICKET_UPDATE_DRAFTED",
       };
 
     case "TRANSFER_TO_ANALYST":
       return {
         content:
-          "Entendi que você precisa de atendimento humano. " +
-          "A transferência para um analista ainda não está disponível nesta etapa. " +
-          "Sua solicitação não foi encaminhada.",
-        outcome: "RESPONSE_SENT",
+          "Entendi que você precisa de atendimento humano. Estou transferindo sua conversa para um analista do Suporte. Aguarde um momento.",
+        outcome: "TRANSFERRED_TO_ANALYST",
       };
   }
 }
@@ -169,36 +175,25 @@ export async function processAgentMessage({
 
   try {
     const modelInterpretation = await interpretTicketMessage(message.content);
-
     const interpretation = orchestrateAgent(modelInterpretation);
-
-    const agentResponse = buildAgentResponse(
-      interpretation,
-      message.content,
-    );
+    const agentResponse = buildAgentResponse(interpretation, message.content);
 
     const result = await prisma.$transaction(
       async (transaction) => {
-        const currentConversation =
-          await transaction.conversation.findFirst({
-            where: {
-              id: conversationId,
-              status: "ACTIVE",
-              deletedAt: null,
-            },
-            select: {
-              id: true,
-            },
-          });
+        const currentConversation = await transaction.conversation.findFirst({
+          where: {
+            id: conversationId,
+            status: "ACTIVE",
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
 
         if (!currentConversation) {
           await transaction.message.update({
             where: { id: messageId },
-            data: {
-              processingStatus: "NOT_REQUIRED",
-            },
+            data: { processingStatus: "NOT_REQUIRED" },
           });
-
           return { sent: false };
         }
 
@@ -206,16 +201,11 @@ export async function processAgentMessage({
           where: { conversationId },
         });
 
-        // A conversa permite até 31 mensagens.
-        // A última posição fica reservada para a resposta do agente.
         if (messageCount >= 31) {
           await transaction.message.update({
             where: { id: messageId },
-            data: {
-              processingStatus: "FAILED",
-            },
+            data: { processingStatus: "FAILED" },
           });
-
           return { sent: false };
         }
 
@@ -229,10 +219,8 @@ export async function processAgentMessage({
             confidence: interpretation.confidence,
             justification: interpretation.justification,
             outcome: agentResponse.outcome,
-            modelVersion:
-              process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
-            promptVersion:
-              process.env.AGENT_PROMPT_VERSION ?? null,
+            modelVersion: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
+            promptVersion: process.env.AGENT_PROMPT_VERSION ?? null,
           },
         });
 
@@ -244,23 +232,17 @@ export async function processAgentMessage({
             content: agentResponse.content,
             processingStatus: "NOT_REQUIRED",
           },
-          select: {
-            id: true,
-          },
+          select: { id: true },
         });
 
         await transaction.message.update({
           where: { id: messageId },
-          data: {
-            processingStatus: "COMPLETED",
-          },
+          data: { processingStatus: "COMPLETED" },
         });
 
         await transaction.conversation.update({
           where: { id: conversationId },
-          data: {
-            lastMessageAt: new Date(),
-          },
+          data: { lastMessageAt: new Date() },
         });
 
         return {
@@ -268,9 +250,7 @@ export async function processAgentMessage({
           agentMessageId: agentMessage.id,
         };
       },
-      {
-        isolationLevel: "Serializable",
-      },
+      { isolationLevel: "Serializable" },
     );
 
     if (!result.sent) {
@@ -280,21 +260,23 @@ export async function processAgentMessage({
       };
     }
 
+    // Retorno atualizado com o trace para o front-end
     return {
       status: "PROCESSED",
       action: interpretation.action,
+      trace: {
+        intent: interpretation.intent,
+        understanding: interpretation.understanding,
+        confidence: interpretation.confidence,
+        justification: interpretation.justification,
+        outcome: agentResponse.outcome,
+      },
     };
   } catch (error) {
     await prisma.message.updateMany({
-      where: {
-        id: messageId,
-        processingStatus: "PROCESSING",
-      },
-      data: {
-        processingStatus: "FAILED",
-      },
+      where: { id: messageId, processingStatus: "PROCESSING" },
+      data: { processingStatus: "FAILED" },
     });
-
     throw error;
   }
 }

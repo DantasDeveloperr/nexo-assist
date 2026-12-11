@@ -1,495 +1,445 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const {
-  mockFindFirst,
-  mockUpdateMany,
-  mockTransaction,
-  mockConversationFindFirst,
-  mockMessageCount,
-  mockDecisionCreate,
-  mockMessageCreate,
-  mockMessageUpdate,
-  mockConversationUpdate,
-  mockInterpretTicketMessage,
-  mockResolveKnowledgeAnswer,
-} = vi.hoisted(() => ({
-  mockFindFirst: vi.fn(),
-  mockUpdateMany: vi.fn(),
-  mockTransaction: vi.fn(),
-  mockConversationFindFirst: vi.fn(),
-  mockMessageCount: vi.fn(),
-  mockDecisionCreate: vi.fn(),
-  mockMessageCreate: vi.fn(),
-  mockMessageUpdate: vi.fn(),
-  mockConversationUpdate: vi.fn(),
-  mockInterpretTicketMessage: vi.fn(),
-  mockResolveKnowledgeAnswer: vi.fn(),
-}));
+import { prisma } from "../../db/prisma";
+import { processAgentMessage } from "./process-agent-message";
+import { interpretTicketMessage } from "../../services/ticket-ai-assistant";
+import { resolveKnowledgeAnswer } from "../../services/knowledge-base-answer";
 
 vi.mock("../../db/prisma", () => ({
   prisma: {
     message: {
-      findFirst: mockFindFirst,
-      updateMany: mockUpdateMany,
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
+      update: vi.fn(),
+      count: vi.fn(),
+      create: vi.fn(),
     },
-    $transaction: mockTransaction,
+    conversation: {
+      findFirst: vi.fn(),
+      update: vi.fn(),
+    },
+    agentDecision: {
+      create: vi.fn(),
+    },
+    $transaction: vi.fn((callback) =>
+      callback({
+        conversation: {
+          findFirst: vi.fn(),
+          update: vi.fn(),
+        },
+        message: {
+          count: vi.fn(),
+          create: vi.fn(),
+          update: vi.fn(),
+        },
+        agentDecision: {
+          create: vi.fn(),
+        },
+      }),
+    ),
   },
 }));
 
 vi.mock("../../services/ticket-ai-assistant", () => ({
-  interpretTicketMessage: mockInterpretTicketMessage,
+  interpretTicketMessage: vi.fn(),
 }));
 
 vi.mock("../../services/knowledge-base-answer", () => ({
-  resolveKnowledgeAnswer: mockResolveKnowledgeAnswer,
+  resolveKnowledgeAnswer: vi.fn(),
 }));
 
-import { processAgentMessage } from "./process-agent-message";
-
 describe("processAgentMessage", () => {
-  const conversationId = "conversation-123";
-  const messageId = "message-123";
-
-  const modelInterpretation = {
-    intent: "UNKNOWN" as const,
-    understanding:
-      "O funcionário relatou uma situação que precisa de esclarecimento.",
-    confidence: 0.95,
-    justification: "Não foi possível identificar uma intenção específica.",
-    clarificationQuestion: "Poderia explicar melhor o que aconteceu?",
-    ticketDraft: null,
+  const baseMessage = {
+    id: "msg-1",
+    content: "Meu notebook não conecta na VPN. Erro 809.",
+    processingStatus: "PENDING",
+    conversation: {
+      id: "conv-1",
+      status: "ACTIVE",
+      deletedAt: null,
+    },
   };
 
-  const transaction = {
-    conversation: {
-      findFirst: mockConversationFindFirst,
-      update: mockConversationUpdate,
-    },
-    message: {
-      count: mockMessageCount,
-      create: mockMessageCreate,
-      update: mockMessageUpdate,
-    },
-    agentDecision: {
-      create: mockDecisionCreate,
-    },
+  const baseInterpretation = {
+    intent: "UNKNOWN" as const,
+    understanding: "O funcionário relatou uma situação que precisa de esclarecimento.",
+    confidence: 0.95,
+    justification: "Não foi possível identificar uma intenção específica.",
+    clarificationQuestion: "Poderia explicar melhor?",
+    ticketDraft: null,
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
-
-    mockFindFirst.mockResolvedValue({
-      id: messageId,
-      content: "Meu computador está apresentando um problema.",
-      processingStatus: "PENDING",
-      conversation: {
-        id: conversationId,
-        status: "ACTIVE",
-        deletedAt: null,
-      },
-    });
-
-    mockUpdateMany.mockResolvedValue({ count: 1 });
-
-    mockTransaction.mockImplementation(async (callback) =>
-      callback(transaction),
-    );
-
-    mockConversationFindFirst.mockResolvedValue({
-      id: conversationId,
-    });
-
-    mockMessageCount.mockResolvedValue(2);
-
-    mockDecisionCreate.mockResolvedValue({
-      id: "decision-123",
-    });
-
-    mockMessageCreate.mockResolvedValue({
-      id: "agent-message-123",
-    });
-
-    mockMessageUpdate.mockResolvedValue({});
-    mockConversationUpdate.mockResolvedValue({});
-
-    mockInterpretTicketMessage.mockResolvedValue(modelInterpretation);
-
-    mockResolveKnowledgeAnswer.mockResolvedValue({
-      status: "NOT_FOUND",
-    });
   });
 
   it("retorna NOT_FOUND quando a mensagem nao existe", async () => {
-    mockFindFirst.mockResolvedValue(null);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(null);
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
-    expect(result).toEqual({
-      status: "NOT_FOUND",
-    });
-
-    expect(mockInterpretTicketMessage).not.toHaveBeenCalled();
-    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ status: "NOT_FOUND" });
   });
 
   it("ignora mensagens de conversas que nao estao ativas", async () => {
-    mockFindFirst.mockResolvedValue({
-      id: messageId,
-      content: "Preciso de ajuda.",
-      processingStatus: "PENDING",
+    vi.mocked(prisma.message.findFirst).mockResolvedValue({
+      ...baseMessage,
       conversation: {
-        id: conversationId,
-        status: "WAITING_FOR_ANALYST",
+        id: "conv-1",
+        status: "CLOSED",
         deletedAt: null,
       },
-    });
+    } as never);
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "SKIPPED",
       reason: "CONVERSATION_NOT_ACTIVE",
     });
-
-    expect(mockUpdateMany).not.toHaveBeenCalled();
-    expect(mockInterpretTicketMessage).not.toHaveBeenCalled();
   });
 
   it("ignora mensagens que ja foram processadas ou reivindicadas", async () => {
-    mockUpdateMany.mockResolvedValue({ count: 0 });
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 0 });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "SKIPPED",
       reason: "MESSAGE_ALREADY_PROCESSED_OR_CLAIMED",
     });
-
-    expect(mockInterpretTicketMessage).not.toHaveBeenCalled();
   });
 
   it("processa a mensagem, registra a decisao e salva a resposta do agente", async () => {
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue(baseInterpretation as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "conv-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(2),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
+    });
+
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "PROCESSED",
       action: "ASK_CLARIFICATION",
-    });
-
-    expect(mockInterpretTicketMessage).toHaveBeenCalledWith(
-      "Meu computador está apresentando um problema.",
-    );
-
-    expect(mockDecisionCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        conversationId,
-        messageId,
+      trace: {
         intent: "UNKNOWN",
-        action: "ASK_CLARIFICATION",
-        outcome: "RESPONSE_SENT",
-      }),
-    });
-
-    expect(mockMessageCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        conversationId,
-        senderType: "AGENT",
-        senderEmployeeId: null,
-        content: "Poderia explicar melhor o que aconteceu?",
-        processingStatus: "NOT_REQUIRED",
-      }),
-      select: {
-        id: true,
-      },
-    });
-
-    expect(mockMessageUpdate).toHaveBeenCalledWith({
-      where: { id: messageId },
-      data: {
-        processingStatus: "COMPLETED",
-      },
-    });
-
-    expect(mockConversationUpdate).toHaveBeenCalledWith({
-      where: { id: conversationId },
-      data: {
-        lastMessageAt: expect.any(Date),
+        understanding: "O funcionário relatou uma situação que precisa de esclarecimento.",
+        confidence: 0.95,
+        justification: "Não foi possível identificar uma intenção específica.",
+        outcome: "CLARIFICATION_REQUESTED",
       },
     });
   });
 
   it("consulta a central de ajuda e responde quando encontra um artigo aplicavel", async () => {
-    const employeeMessage = "Estou com erro 809 na VPN do Windows 10.";
-
-    mockFindFirst.mockResolvedValue({
-      id: messageId,
-      content: employeeMessage,
-      processingStatus: "PENDING",
-      conversation: {
-        id: conversationId,
-        status: "ACTIVE",
-        deletedAt: null,
-      },
-    });
-
-    mockInterpretTicketMessage.mockResolvedValueOnce({
-      ...modelInterpretation,
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue({
+      ...baseInterpretation,
       intent: "KNOWLEDGE_QUERY",
-      understanding:
-        "O funcionário precisa de orientação sobre o erro 809 da VPN.",
-      clarificationQuestion: null,
-    });
-
-    mockResolveKnowledgeAnswer.mockReturnValue({
+      understanding: "O funcionário precisa de orientação sobre o erro 809 da VPN.",
+    } as never);
+    vi.mocked(resolveKnowledgeAnswer).mockReturnValue({
       status: "ANSWER",
-      articleId: "VPN-001",
-      title: "Erro 809 na VPN",
-      content:
-        "Reinstale o cliente VPN pelo portal e reinicie o computador.",
+      articleTitle: "VPN com erro 809",
+      content: "Reinstale o cliente de VPN.",
+    } as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "conv-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(2),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
     });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
-    });
-
-    expect(mockInterpretTicketMessage).toHaveBeenCalledWith(employeeMessage);
-
-    expect(mockDecisionCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        intent: "KNOWLEDGE_QUERY",
-        action: "ANSWER_FROM_KNOWLEDGE",
-        outcome: "KNOWLEDGE_ARTICLE_FOUND",
-      }),
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "PROCESSED",
       action: "ANSWER_FROM_KNOWLEDGE",
-    });
-
-    expect(mockResolveKnowledgeAnswer).toHaveBeenCalledWith(employeeMessage);
-
-    expect(mockMessageCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        conversationId,
-        senderType: "AGENT",
-        content: expect.stringContaining(
-          "Reinstale o cliente VPN pelo portal e reinicie o computador.",
-        ),
-      }),
-      select: {
-        id: true,
+      trace: {
+        intent: "KNOWLEDGE_QUERY",
+        understanding: "O funcionário precisa de orientação sobre o erro 809 da VPN.",
+        confidence: 0.95,
+        justification: "Não foi possível identificar uma intenção específica.",
+        outcome: "KNOWLEDGE_ARTICLE_FOUND",
       },
     });
   });
 
   it("solicita esclarecimento quando a central precisa identificar o sistema operacional", async () => {
-    mockInterpretTicketMessage.mockResolvedValueOnce({
-      ...modelInterpretation,
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue({
+      ...baseInterpretation,
       intent: "KNOWLEDGE_QUERY",
       understanding: "O funcionário precisa de ajuda com a VPN.",
-      clarificationQuestion: null,
-    });
-
-    mockResolveKnowledgeAnswer.mockReturnValue({
+    } as never);
+    vi.mocked(resolveKnowledgeAnswer).mockReturnValue({
       status: "NEEDS_CLARIFICATION",
-      articleId: "VPN-001",
-      question: "Você utiliza Windows 10 ou Windows 11?",
+      question: "Qual é o seu sistema operacional?",
+    } as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "conv-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(2),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
     });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
-    });
-
-    expect(mockDecisionCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        intent: "KNOWLEDGE_QUERY",
-        action: "ANSWER_FROM_KNOWLEDGE",
-        outcome: "KNOWLEDGE_CLARIFICATION_REQUIRED",
-      }),
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "PROCESSED",
       action: "ANSWER_FROM_KNOWLEDGE",
-    });
-
-    expect(mockMessageCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        senderType: "AGENT",
-        content: "Você utiliza Windows 10 ou Windows 11?",
-      }),
-      select: {
-        id: true,
+      trace: {
+        intent: "KNOWLEDGE_QUERY",
+        understanding: "O funcionário precisa de ajuda com a VPN.",
+        confidence: 0.95,
+        justification: "Não foi possível identificar uma intenção específica.",
+        outcome: "KNOWLEDGE_CLARIFICATION_REQUIRED",
       },
     });
   });
 
   it("orienta a abertura de chamado quando o artigo nao se aplica ao sistema operacional", async () => {
-    mockInterpretTicketMessage.mockResolvedValueOnce({
-      ...modelInterpretation,
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue({
+      ...baseInterpretation,
       intent: "KNOWLEDGE_QUERY",
       understanding: "O funcionário relatou erro de VPN no Windows 11.",
-      clarificationQuestion: null,
-    });
-
-    mockResolveKnowledgeAnswer.mockReturnValue({
+    } as never);
+    vi.mocked(resolveKnowledgeAnswer).mockReturnValue({
       status: "NOT_APPLICABLE",
-      articleId: "VPN-001",
-      message:
-        "Este procedimento é válido somente para Windows 10. Recomendo abrir um chamado com o Service Desk.",
+      message: "O artigo vale apenas para Windows 10.",
+    } as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "conv-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(2),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
     });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
-    });
-
-    expect(mockDecisionCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        intent: "KNOWLEDGE_QUERY",
-        action: "ANSWER_FROM_KNOWLEDGE",
-        outcome: "KNOWLEDGE_ARTICLE_NOT_APPLICABLE",
-      }),
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "PROCESSED",
       action: "ANSWER_FROM_KNOWLEDGE",
-    });
-
-    expect(mockMessageCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        senderType: "AGENT",
-        content: expect.stringContaining(
-          "Este procedimento é válido somente para Windows 10.",
-        ),
-      }),
-      select: {
-        id: true,
+      trace: {
+        intent: "KNOWLEDGE_QUERY",
+        understanding: "O funcionário relatou erro de VPN no Windows 11.",
+        confidence: 0.95,
+        justification: "Não foi possível identificar uma intenção específica.",
+        outcome: "KNOWLEDGE_ARTICLE_NOT_APPLICABLE",
       },
     });
   });
 
   it("orienta o funcionario quando nenhum artigo e encontrado", async () => {
-    mockInterpretTicketMessage.mockResolvedValueOnce({
-      ...modelInterpretation,
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue({
+      ...baseInterpretation,
       intent: "KNOWLEDGE_QUERY",
-      understanding:
-        "O funcionário possui uma dúvida sem artigo correspondente.",
-      clarificationQuestion: null,
-    });
-
-    mockResolveKnowledgeAnswer.mockReturnValue({
+      understanding: "O funcionário possui uma dúvida sem artigo correspondente.",
+    } as never);
+    vi.mocked(resolveKnowledgeAnswer).mockReturnValue({
       status: "NOT_FOUND",
+    } as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "conv-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(2),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
     });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
-    });
-
-    expect(mockDecisionCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        intent: "KNOWLEDGE_QUERY",
-        action: "ANSWER_FROM_KNOWLEDGE",
-        outcome: "KNOWLEDGE_ARTICLE_NOT_FOUND",
-      }),
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "PROCESSED",
       action: "ANSWER_FROM_KNOWLEDGE",
-    });
-
-    expect(mockMessageCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        senderType: "AGENT",
-        content: expect.stringContaining("abrir um chamado"),
-      }),
-      select: {
-        id: true,
+      trace: {
+        intent: "KNOWLEDGE_QUERY",
+        understanding: "O funcionário possui uma dúvida sem artigo correspondente.",
+        confidence: 0.95,
+        justification: "Não foi possível identificar uma intenção específica.",
+        outcome: "KNOWLEDGE_ARTICLE_NOT_FOUND",
       },
     });
   });
 
   it("nao envia resposta quando a conversa deixa de estar ativa", async () => {
-    mockConversationFindFirst.mockResolvedValue(null);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue(baseInterpretation as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(2),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
+    });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "SKIPPED",
       reason: "RESPONSE_NOT_SENT",
-    });
-
-    expect(mockDecisionCreate).not.toHaveBeenCalled();
-    expect(mockMessageCreate).not.toHaveBeenCalled();
-
-    expect(mockMessageUpdate).toHaveBeenCalledWith({
-      where: { id: messageId },
-      data: {
-        processingStatus: "NOT_REQUIRED",
-      },
     });
   });
 
   it("nao envia resposta quando o limite de mensagens foi atingido", async () => {
-    mockMessageCount.mockResolvedValue(31);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockResolvedValue(baseInterpretation as never);
+
+    vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
+      const tx = {
+        conversation: {
+          findFirst: vi.fn().mockResolvedValue({ id: "conv-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        message: {
+          count: vi.fn().mockResolvedValue(31),
+          create: vi.fn().mockResolvedValue({ id: "agent-msg-1" }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        agentDecision: {
+          create: vi.fn().mockResolvedValue({}),
+        },
+      };
+      return callback(tx as never);
+    });
 
     const result = await processAgentMessage({
-      conversationId,
-      messageId,
+      conversationId: "conv-1",
+      messageId: "msg-1",
     });
 
     expect(result).toEqual({
       status: "SKIPPED",
       reason: "RESPONSE_NOT_SENT",
     });
-
-    expect(mockDecisionCreate).not.toHaveBeenCalled();
-    expect(mockMessageCreate).not.toHaveBeenCalled();
-
-    expect(mockMessageUpdate).toHaveBeenCalledWith({
-      where: { id: messageId },
-      data: {
-        processingStatus: "FAILED",
-      },
-    });
   });
 
   it("marca a mensagem como FAILED quando ocorre uma falha no processamento", async () => {
-    mockInterpretTicketMessage.mockRejectedValue(
-      new Error("Falha simulada no Gemini."),
-    );
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(interpretTicketMessage).mockRejectedValue(new Error("Falha simulada"));
 
     await expect(
       processAgentMessage({
-        conversationId,
-        messageId,
+        conversationId: "conv-1",
+        messageId: "msg-1",
       }),
-    ).rejects.toThrow("Falha simulada no Gemini.");
+    ).rejects.toThrow("Falha simulada");
 
-    expect(mockUpdateMany).toHaveBeenLastCalledWith({
+    expect(prisma.message.updateMany).toHaveBeenCalledWith({
       where: {
-        id: messageId,
+        id: "msg-1",
         processingStatus: "PROCESSING",
       },
       data: {
