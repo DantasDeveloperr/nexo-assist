@@ -9,7 +9,15 @@ interface ProcessAgentMessageInput {
   messageId: string;
 }
 
-// Tipo atualizado para incluir o trace de transparência
+export interface TicketDraft {
+  title: string;
+  description: string;
+  type: "INC" | "REQ";
+  category: string;
+  priority: string;
+  affectedScope: "SELF" | "TEAM" | "COMPANY";
+}
+
 export type ProcessAgentMessageResult =
   | {
       status: "PROCESSED";
@@ -21,6 +29,7 @@ export type ProcessAgentMessageResult =
         justification: string;
         outcome: string;
       };
+      draft?: TicketDraft;
     }
   | { status: "SKIPPED"; reason: string }
   | { status: "NOT_FOUND" };
@@ -28,6 +37,7 @@ export type ProcessAgentMessageResult =
 interface AgentResponse {
   content: string;
   outcome: string;
+  draft?: TicketDraft;
 }
 
 function buildAgentResponse(
@@ -93,12 +103,28 @@ function buildAgentResponse(
         outcome: "TICKETS_LISTED",
       };
 
-    case "PREPARE_TICKET":
+    case "PREPARE_TICKET": {
+      const draft = interpretation.ticketDraft;
+      const title = draft?.title?.trim() || "Chamado aberto via Nexo Assist";
+      const type = draft?.type === "REQ" ? "REQ" : "INC";
+      const category = draft?.category ?? "OTHER";
+      const priority = "MEDIUM"; // Prioridade inicial; pode ser refinada depois
+      const affectedScope: TicketDraft["affectedScope"] = "SELF";
+
       return {
         content:
-          "Entendi que você deseja abrir um chamado. Preparei um rascunho para você confirmar. (Front-end exibirá o card de rascunho)",
+          "Entendi que você deseja abrir um chamado. Preparei um rascunho para você confirmar.",
         outcome: "TICKET_DRAFTED",
+        draft: {
+          title,
+          description: originalMessage,
+          type,
+          category,
+          priority,
+          affectedScope,
+        },
       };
+    }
 
     case "PREPARE_TICKET_UPDATE":
       return {
@@ -260,7 +286,6 @@ export async function processAgentMessage({
       };
     }
 
-    // Retorno atualizado com o trace para o front-end
     return {
       status: "PROCESSED",
       action: interpretation.action,
@@ -271,6 +296,7 @@ export async function processAgentMessage({
         justification: interpretation.justification,
         outcome: agentResponse.outcome,
       },
+      ...(agentResponse.draft ? { draft: agentResponse.draft } : {}),
     };
   } catch (error) {
     await prisma.message.updateMany({

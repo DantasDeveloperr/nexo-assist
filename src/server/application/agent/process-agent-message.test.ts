@@ -62,7 +62,8 @@ describe("processAgentMessage", () => {
 
   const baseInterpretation = {
     intent: "UNKNOWN" as const,
-    understanding: "O funcionário relatou uma situação que precisa de esclarecimento.",
+    understanding:
+      "O funcionário relatou uma situação que precisa de esclarecimento.",
     confidence: 0.95,
     justification: "Não foi possível identificar uma intenção específica.",
     clarificationQuestion: "Poderia explicar melhor?",
@@ -106,7 +107,9 @@ describe("processAgentMessage", () => {
   });
 
   it("ignora mensagens que ja foram processadas ou reivindicadas", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 0 });
 
     const result = await processAgentMessage({
@@ -121,9 +124,13 @@ describe("processAgentMessage", () => {
   });
 
   it("processa a mensagem, registra a decisao e salva a resposta do agente", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
-    vi.mocked(interpretTicketMessage).mockResolvedValue(baseInterpretation as never);
+    vi.mocked(interpretTicketMessage).mockResolvedValue(
+      baseInterpretation as never,
+    );
 
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
       const tx = {
@@ -153,7 +160,8 @@ describe("processAgentMessage", () => {
       action: "ASK_CLARIFICATION",
       trace: {
         intent: "UNKNOWN",
-        understanding: "O funcionário relatou uma situação que precisa de esclarecimento.",
+        understanding:
+          "O funcionário relatou uma situação que precisa de esclarecimento.",
         confidence: 0.95,
         justification: "Não foi possível identificar uma intenção específica.",
         outcome: "CLARIFICATION_REQUESTED",
@@ -162,12 +170,15 @@ describe("processAgentMessage", () => {
   });
 
   it("consulta a central de ajuda e responde quando encontra um artigo aplicavel", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
     vi.mocked(interpretTicketMessage).mockResolvedValue({
       ...baseInterpretation,
       intent: "KNOWLEDGE_QUERY",
-      understanding: "O funcionário precisa de orientação sobre o erro 809 da VPN.",
+      understanding:
+        "O funcionário precisa de orientação sobre o erro 809 da VPN.",
     } as never);
     vi.mocked(resolveKnowledgeAnswer).mockReturnValue({
       status: "ANSWER",
@@ -203,7 +214,8 @@ describe("processAgentMessage", () => {
       action: "ANSWER_FROM_KNOWLEDGE",
       trace: {
         intent: "KNOWLEDGE_QUERY",
-        understanding: "O funcionário precisa de orientação sobre o erro 809 da VPN.",
+        understanding:
+          "O funcionário precisa de orientação sobre o erro 809 da VPN.",
         confidence: 0.95,
         justification: "Não foi possível identificar uma intenção específica.",
         outcome: "KNOWLEDGE_ARTICLE_FOUND",
@@ -212,7 +224,9 @@ describe("processAgentMessage", () => {
   });
 
   it("solicita esclarecimento quando a central precisa identificar o sistema operacional", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
     vi.mocked(interpretTicketMessage).mockResolvedValue({
       ...baseInterpretation,
@@ -261,7 +275,9 @@ describe("processAgentMessage", () => {
   });
 
   it("orienta a abertura de chamado quando o artigo nao se aplica ao sistema operacional", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
     vi.mocked(interpretTicketMessage).mockResolvedValue({
       ...baseInterpretation,
@@ -310,12 +326,15 @@ describe("processAgentMessage", () => {
   });
 
   it("orienta o funcionario quando nenhum artigo e encontrado", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
     vi.mocked(interpretTicketMessage).mockResolvedValue({
       ...baseInterpretation,
       intent: "KNOWLEDGE_QUERY",
-      understanding: "O funcionário possui uma dúvida sem artigo correspondente.",
+      understanding:
+        "O funcionário possui uma dúvida sem artigo correspondente.",
     } as never);
     vi.mocked(resolveKnowledgeAnswer).mockReturnValue({
       status: "NOT_FOUND",
@@ -349,7 +368,8 @@ describe("processAgentMessage", () => {
       action: "ANSWER_FROM_KNOWLEDGE",
       trace: {
         intent: "KNOWLEDGE_QUERY",
-        understanding: "O funcionário possui uma dúvida sem artigo correspondente.",
+        understanding:
+          "O funcionário possui uma dúvida sem artigo correspondente.",
         confidence: 0.95,
         justification: "Não foi possível identificar uma intenção específica.",
         outcome: "KNOWLEDGE_ARTICLE_NOT_FOUND",
@@ -358,9 +378,13 @@ describe("processAgentMessage", () => {
   });
 
   it("nao envia resposta quando a conversa deixa de estar ativa", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
-    vi.mocked(interpretTicketMessage).mockResolvedValue(baseInterpretation as never);
+    vi.mocked(interpretTicketMessage).mockResolvedValue(
+      baseInterpretation as never,
+    );
 
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
       const tx = {
@@ -392,9 +416,13 @@ describe("processAgentMessage", () => {
   });
 
   it("nao envia resposta quando o limite de mensagens foi atingido", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
-    vi.mocked(interpretTicketMessage).mockResolvedValue(baseInterpretation as never);
+    vi.mocked(interpretTicketMessage).mockResolvedValue(
+      baseInterpretation as never,
+    );
 
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
       const tx = {
@@ -426,9 +454,13 @@ describe("processAgentMessage", () => {
   });
 
   it("marca a mensagem como FAILED quando ocorre uma falha no processamento", async () => {
-    vi.mocked(prisma.message.findFirst).mockResolvedValue(baseMessage as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue(
+      baseMessage as never,
+    );
     vi.mocked(prisma.message.updateMany).mockResolvedValue({ count: 1 });
-    vi.mocked(interpretTicketMessage).mockRejectedValue(new Error("Falha simulada"));
+    vi.mocked(interpretTicketMessage).mockRejectedValue(
+      new Error("Falha simulada"),
+    );
 
     await expect(
       processAgentMessage({

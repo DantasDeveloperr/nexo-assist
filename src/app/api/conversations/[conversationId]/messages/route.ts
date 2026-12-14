@@ -1,17 +1,18 @@
 import { NextResponse } from "next/server";
+
 import { getAuthenticatedEmployee } from "../../../../../server/auth/current-employee";
 import { sendMessage } from "../../../../../server/application/conversations/send-message";
 import { processAgentMessage } from "../../../../../server/application/agent/process-agent-message";
 import { sendMessageSchema } from "../../../../../server/schemas/message-schema";
+import type { TicketDraft } from "../../../../../server/application/agent/process-agent-message";
 
 interface RouteContext {
-  params: Promise<{ conversationId: string }>;
+  params: Promise<{
+    conversationId: string;
+  }>;
 }
 
-export async function POST(
-  request: Request,
-  { params }: RouteContext,
-) {
+export async function POST(request: Request, { params }: RouteContext) {
   try {
     const employee = await getAuthenticatedEmployee();
 
@@ -52,7 +53,8 @@ export async function POST(
     if (result.outcome === "CLOSED") {
       return NextResponse.json(
         {
-          error: "Não é possível enviar mensagens para uma conversa encerrada.",
+          error:
+            "Não é possível enviar mensagens para uma conversa encerrada.",
         },
         { status: 409 },
       );
@@ -79,6 +81,7 @@ export async function POST(
             justification: string;
             outcome: string;
           };
+          draft?: TicketDraft;
         }
       = {
         status: "FAILED",
@@ -96,6 +99,9 @@ export async function POST(
           ? {
               action: processingResult.action,
               trace: processingResult.trace,
+              ...(processingResult.draft
+                ? { draft: processingResult.draft }
+                : {}),
             }
           : processingResult.status === "SKIPPED"
             ? { reason: processingResult.reason }
@@ -110,11 +116,11 @@ export async function POST(
         message: "Mensagem enviada com sucesso.",
         data: result.message,
         agentProcessing,
-        // Adicionando o trace no nível raiz para facilitar o front
         trace:
           agentProcessing.status === "PROCESSED"
             ? agentProcessing.trace
             : null,
+        draft: agentProcessing.draft ?? null,
       },
       { status: 201 },
     );
