@@ -6,10 +6,7 @@ import { useRouter } from "next/navigation";
 import { Sidebar } from "../components/Sidebar";
 import { ChatHeader } from "../components/ChatHeader";
 import { MessageBubble, type MessageView } from "../components/MessageBubble";
-import {
-  TicketDraftCard,
-  type TicketDraft,
-} from "../components/TicketDraftCard";
+import type { TicketDraft } from "../components/TicketDraftCard";
 import { Composer } from "../components/Composer";
 
 interface Employee {
@@ -38,6 +35,14 @@ interface TicketData {
   id: string;
   title: string;
   status: string;
+}
+
+interface ConversationDetail {
+  id: string;
+  status: string;
+  waitingForEmployee: boolean;
+  assignedAnalyst?: { id: string; name: string } | null;
+  messages?: MessageView[];
 }
 
 interface ApiResponse {
@@ -69,11 +74,12 @@ export default function Home() {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(
     null,
   );
+  const [conversationStatus, setConversationStatus] = useState<string>("ACTIVE");
+  const [assignedAnalyst, setAssignedAnalyst] = useState<{ id: string; name: string } | null>(null);
   const [messages, setMessages] = useState<MessageView[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState("");
-  const [pendingDraft, setPendingDraft] = useState<TicketDraft | null>(null);
   const [isConfirmingTicket, setIsConfirmingTicket] = useState(false);
   const [ticketFeedback, setTicketFeedback] = useState<{
     type: "success" | "error";
@@ -145,6 +151,8 @@ export default function Home() {
   useEffect(() => {
     if (!activeConversationId) {
       setMessages([]);
+      setConversationStatus("ACTIVE");
+      setAssignedAnalyst(null);
       return;
     }
     async function loadMessages() {
@@ -155,9 +163,14 @@ export default function Home() {
         );
         if (!response.ok) return;
         const payload = (await response.json()) as {
-          data?: { messages?: MessageView[] };
+          data?: ConversationDetail;
         };
-        setMessages(payload.data?.messages ?? []);
+        const detail = payload.data;
+        if (detail) {
+          setMessages(detail.messages ?? []);
+          setConversationStatus(detail.status ?? "ACTIVE");
+          setAssignedAnalyst(detail.assignedAnalyst ?? null);
+        }
       } catch {
         // silencioso
       }
@@ -167,7 +180,7 @@ export default function Home() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, pendingDraft]);
+  }, [messages]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -213,8 +226,9 @@ export default function Home() {
       setShowPassword(false);
       setConversations([]);
       setActiveConversationId(null);
+      setConversationStatus("ACTIVE");
+      setAssignedAnalyst(null);
       setMessages([]);
-      setPendingDraft(null);
       setTicketFeedback(null);
     } catch {
       setErrorMessage("Não foi possível conectar ao servidor para sair.");
@@ -296,13 +310,14 @@ export default function Home() {
       });
       if (reload.ok) {
         const payload = (await reload.json()) as {
-          data?: { messages?: MessageView[] };
+          data?: ConversationDetail;
         };
-        setMessages(payload.data?.messages ?? []);
-      }
-      if (data.agentProcessing?.draft) {
-        setPendingDraft(data.agentProcessing.draft);
-        setTicketFeedback(null);
+        const detail = payload.data;
+        if (detail) {
+          setMessages(detail.messages ?? []);
+          setConversationStatus(detail.status ?? "ACTIVE");
+          setAssignedAnalyst(detail.assignedAnalyst ?? null);
+        }
       }
     } catch {
       setChatError("Não foi possível conectar ao servidor. Tente novamente.");
@@ -377,7 +392,6 @@ export default function Home() {
   }
 
   function handleCancelDraft() {
-    setPendingDraft(null);
     setTicketFeedback(null);
   }
 
@@ -397,6 +411,7 @@ export default function Home() {
   if (employee) {
     const messagesUsed = messages.length;
     const remaining = MAX_MESSAGES_PER_SESSION - messagesUsed;
+    const isWaitingForAnalyst = conversationStatus === "WAITING_FOR_ANALYST";
 
     return (
       <div className="flex h-screen bg-slate-100 font-sans text-slate-900">
@@ -412,6 +427,18 @@ export default function Home() {
             messagesUsed={messagesUsed}
             maxMessages={MAX_MESSAGES_PER_SESSION}
           />
+
+          {isWaitingForAnalyst && (
+            <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs font-medium text-amber-800">
+              <span>
+                Aguardando atendente
+                {assignedAnalyst ? ` · ${assignedAnalyst.name} assumiu` : ""}
+              </span>
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold">
+                Sua conversa foi transferida para um analista
+              </span>
+            </div>
+          )}
 
           <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
             <div className="flex w-full flex-col gap-4">
@@ -429,31 +456,37 @@ export default function Home() {
               )}
 
               {messages.map((message) => (
-                <MessageBubble key={message.id} message={message} />
-              ))}
-
-              {pendingDraft && (
-                <TicketDraftCard
-                  draft={pendingDraft}
-                  isConfirming={isConfirmingTicket}
-                  feedback={ticketFeedback}
-                  onConfirm={(edited) => void handleConfirmTicket(edited)}
-                  onCancel={handleCancelDraft}
+                <MessageBubble
+                  key={message.id}
+                  message={message}
+                  isConfirmingTicket={isConfirmingTicket}
+                  ticketFeedback={ticketFeedback}
+                  onConfirmDraft={(edited) => void handleConfirmTicket(edited)}
+                  onCancelDraft={handleCancelDraft}
                 />
-              )}
+              ))}
 
               <div ref={messagesEndRef} />
             </div>
           </div>
 
-          <Composer
-            value={inputValue}
-            onChange={setInputValue}
-            onSend={() => void handleSendMessage()}
-            isSending={isSending}
-            remaining={remaining}
-            error={chatError}
-          />
+          {isWaitingForAnalyst ? (
+            <div className="border-t border-slate-200 bg-white px-4 py-4 sm:px-8">
+              <div className="mx-auto max-w-3xl rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                A IA foi pausada enquanto sua conversa aguarda um analista.
+                Você poderá voltar a enviar mensagens quando for atendido.
+              </div>
+            </div>
+          ) : (
+            <Composer
+              value={inputValue}
+              onChange={setInputValue}
+              onSend={() => void handleSendMessage()}
+              isSending={isSending}
+              remaining={remaining}
+              error={chatError}
+            />
+          )}
         </main>
       </div>
     );

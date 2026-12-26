@@ -110,6 +110,7 @@ model AgentDecision {
   confidence     Float?
   justification  String
   outcome        String
+  draftJson      String?
   modelVersion   String?
   promptVersion  String?
   createdAt      DateTime @default(now())

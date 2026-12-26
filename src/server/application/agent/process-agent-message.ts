@@ -108,7 +108,7 @@ function buildAgentResponse(
       const title = draft?.title?.trim() || "Chamado aberto via Nexo Assist";
       const type = draft?.type === "REQ" ? "REQ" : "INC";
       const category = draft?.category ?? "OTHER";
-      const priority = "MEDIUM"; // Prioridade inicial; pode ser refinada depois
+      const priority = "MEDIUM";
       const affectedScope: TicketDraft["affectedScope"] = "SELF";
 
       return {
@@ -204,6 +204,10 @@ export async function processAgentMessage({
     const interpretation = orchestrateAgent(modelInterpretation);
     const agentResponse = buildAgentResponse(interpretation, message.content);
 
+    const draftJson = agentResponse.draft
+      ? JSON.stringify(agentResponse.draft)
+      : null;
+
     const result = await prisma.$transaction(
       async (transaction) => {
         const currentConversation = await transaction.conversation.findFirst({
@@ -235,22 +239,7 @@ export async function processAgentMessage({
           return { sent: false };
         }
 
-        await transaction.agentDecision.create({
-          data: {
-            conversationId,
-            messageId,
-            intent: interpretation.intent,
-            understanding: interpretation.understanding,
-            action: interpretation.action,
-            confidence: interpretation.confidence,
-            justification: interpretation.justification,
-            outcome: agentResponse.outcome,
-            modelVersion: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
-            promptVersion: process.env.AGENT_PROMPT_VERSION ?? null,
-          },
-        });
-
-        const agentMessage = await transaction.message.create({
+        const createdAgentMessage = await transaction.message.create({
           data: {
             conversationId,
             senderType: "AGENT",
@@ -261,19 +250,48 @@ export async function processAgentMessage({
           select: { id: true },
         });
 
+        await transaction.agentDecision.create({
+          data: {
+            conversationId,
+            messageId: createdAgentMessage.id,
+            intent: interpretation.intent,
+            understanding: interpretation.understanding,
+            action: interpretation.action,
+            confidence: interpretation.confidence,
+            justification: interpretation.justification,
+            outcome: agentResponse.outcome,
+            draftJson,
+            modelVersion: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
+            promptVersion: process.env.AGENT_PROMPT_VERSION ?? null,
+          },
+        });
+
         await transaction.message.update({
           where: { id: messageId },
           data: { processingStatus: "COMPLETED" },
         });
 
+        const conversationUpdate: {
+          lastMessageAt: Date;
+          status?: string;
+          waitingForEmployee?: boolean;
+        } = {
+          lastMessageAt: new Date(),
+        };
+
+        if (interpretation.action === "TRANSFER_TO_ANALYST") {
+          conversationUpdate.status = "WAITING_FOR_ANALYST";
+          conversationUpdate.waitingForEmployee = false;
+        }
+
         await transaction.conversation.update({
           where: { id: conversationId },
-          data: { lastMessageAt: new Date() },
+          data: conversationUpdate,
         });
 
         return {
           sent: true,
-          agentMessageId: agentMessage.id,
+          agentMessageId: createdAgentMessage.id,
         };
       },
       { isolationLevel: "Serializable" },

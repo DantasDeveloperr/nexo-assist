@@ -24,6 +24,12 @@ export async function getConversation(
       createdAt: true,
       updatedAt: true,
       closedAt: true,
+      assignedAnalyst: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
       messages: {
         orderBy: {
           createdAt: "asc",
@@ -34,6 +40,12 @@ export async function getConversation(
           content: true,
           processingStatus: true,
           createdAt: true,
+          sender: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
           agentDecisions: {
             select: {
               intent: true,
@@ -42,6 +54,7 @@ export async function getConversation(
               confidence: true,
               justification: true,
               outcome: true,
+              draftJson: true,
               modelVersion: true,
               promptVersion: true,
               createdAt: true,

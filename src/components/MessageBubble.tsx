@@ -1,3 +1,7 @@
+"use client";
+
+import { TicketDraftCard, type TicketDraft } from "./TicketDraftCard";
+
 export interface AgentTrace {
   intent: string;
   understanding: string;
@@ -5,6 +9,7 @@ export interface AgentTrace {
   confidence: number | null;
   justification: string;
   outcome: string;
+  draftJson?: string | null;
 }
 
 export interface MessageView {
@@ -38,12 +43,36 @@ function formatTime(value: string) {
 
 interface MessageBubbleProps {
   message: MessageView;
+  isConfirmingTicket: boolean;
+  ticketFeedback: { type: "success" | "error"; text: string } | null;
+  onConfirmDraft: (draft: TicketDraft) => void;
+  onCancelDraft: () => void;
 }
 
-export function MessageBubble({ message }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  isConfirmingTicket,
+  ticketFeedback,
+  onConfirmDraft,
+  onCancelDraft,
+}: MessageBubbleProps) {
   const isEmployee = message.senderType === "EMPLOYEE";
   const isAgent = message.senderType === "AGENT";
   const isAnalyst = message.senderType === "ANALYST";
+
+  const decisionWithDraft =
+    isAgent && message.agentDecisions
+      ? message.agentDecisions.find((d) => d.draftJson)
+      : undefined;
+
+  let draft: TicketDraft | null = null;
+  if (decisionWithDraft?.draftJson) {
+    try {
+      draft = JSON.parse(decisionWithDraft.draftJson) as TicketDraft;
+    } catch {
+      draft = null;
+    }
+  }
 
   return (
     <div
@@ -54,26 +83,26 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           isEmployee ? "items-end" : "items-start"
         }`}
       >
-        {/* Rastro de decisões (checkzinhos) acima da resposta do agente */}
-        {isAgent && message.agentDecisions && message.agentDecisions.length > 0 && (
-          <ul className="mb-1 space-y-0.5">
-            {message.agentDecisions.map((decision, index) => (
-              <li
-                key={index}
-                className="flex items-center gap-1.5 text-[11px] text-slate-500"
-              >
-                <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-100 text-[9px] font-bold text-emerald-700">
-                  ✓
-                </span>
-                <span>
-                  {OUTCOME_LABELS[decision.outcome] ?? decision.outcome}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+        {isAgent &&
+          message.agentDecisions &&
+          message.agentDecisions.length > 0 && (
+            <ul className="mb-1 space-y-0.5">
+              {message.agentDecisions.map((decision, index) => (
+                <li
+                  key={index}
+                  className="flex items-center gap-1.5 text-[11px] text-slate-500"
+                >
+                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-100 text-[9px] font-bold text-emerald-700">
+                    ✓
+                  </span>
+                  <span>
+                    {OUTCOME_LABELS[decision.outcome] ?? decision.outcome}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
 
-        {/* Rótulo do remetente */}
         {isAgent && (
           <span className="text-[11px] font-medium text-slate-700">
             Nexo Assist{" "}
@@ -91,7 +120,6 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           </span>
         )}
 
-        {/* Balão */}
         <div
           className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
             isEmployee
@@ -103,6 +131,16 @@ export function MessageBubble({ message }: MessageBubbleProps) {
         >
           {message.content}
         </div>
+
+        {draft && (
+          <TicketDraftCard
+            draft={draft}
+            isConfirming={isConfirmingTicket}
+            feedback={ticketFeedback}
+            onConfirm={onConfirmDraft}
+            onCancel={onCancelDraft}
+          />
+        )}
 
         <span className="text-[10px] text-slate-400">
           {formatTime(message.createdAt)}
