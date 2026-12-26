@@ -1,6 +1,7 @@
 "use client";
 
 import { TicketDraftCard, type TicketDraft } from "./TicketDraftCard";
+import { TicketListCard, type TicketView } from "./TicketListCard";
 
 export interface AgentTrace {
   intent: string;
@@ -36,9 +37,7 @@ const OUTCOME_LABELS: Record<string, string> = {
 };
 
 function formatTime(value: string) {
-  return new Intl.DateTimeFormat("pt-BR", {
-    timeStyle: "short",
-  }).format(new Date(value));
+  return new Intl.DateTimeFormat("pt-BR", { timeStyle: "short" }).format(new Date(value));
 }
 
 interface MessageBubbleProps {
@@ -47,6 +46,10 @@ interface MessageBubbleProps {
   ticketFeedback: { type: "success" | "error"; text: string } | null;
   onConfirmDraft: (draft: TicketDraft) => void;
   onCancelDraft: () => void;
+  tickets: TicketView[];
+  onTalkToAnalyst: () => void;
+  onAddInformation: (ticket: TicketView) => void;
+  onDismissTickets: () => void;
 }
 
 export function MessageBubble({
@@ -55,6 +58,10 @@ export function MessageBubble({
   ticketFeedback,
   onConfirmDraft,
   onCancelDraft,
+  tickets,
+  onTalkToAnalyst,
+  onAddInformation,
+  onDismissTickets,
 }: MessageBubbleProps) {
   const isEmployee = message.senderType === "EMPLOYEE";
   const isAgent = message.senderType === "AGENT";
@@ -63,6 +70,11 @@ export function MessageBubble({
   const decisionWithDraft =
     isAgent && message.agentDecisions
       ? message.agentDecisions.find((d) => d.draftJson)
+      : undefined;
+
+  const decisionListingTickets =
+    isAgent && message.agentDecisions
+      ? message.agentDecisions.find((d) => d.outcome === "TICKETS_LISTED")
       : undefined;
 
   let draft: TicketDraft | null = null;
@@ -75,48 +87,31 @@ export function MessageBubble({
   }
 
   return (
-    <div
-      className={`flex w-full ${isEmployee ? "justify-end" : "justify-start"}`}
-    >
-      <div
-        className={`flex max-w-[80%] flex-col gap-1 ${
-          isEmployee ? "items-end" : "items-start"
-        }`}
-      >
-        {isAgent &&
-          message.agentDecisions &&
-          message.agentDecisions.length > 0 && (
-            <ul className="mb-1 space-y-0.5">
-              {message.agentDecisions.map((decision, index) => (
-                <li
-                  key={index}
-                  className="flex items-center gap-1.5 text-[11px] text-slate-500"
-                >
-                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-100 text-[9px] font-bold text-emerald-700">
-                    ✓
-                  </span>
-                  <span>
-                    {OUTCOME_LABELS[decision.outcome] ?? decision.outcome}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+    <div className={`flex w-full ${isEmployee ? "justify-end" : "justify-start"}`}>
+      <div className={`flex max-w-[80%] flex-col gap-1 ${isEmployee ? "items-end" : "items-start"}`}>
+        {isAgent && message.agentDecisions && message.agentDecisions.length > 0 && (
+          <ul className="mb-1 space-y-0.5">
+            {message.agentDecisions.map((decision, index) => (
+              <li key={index} className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-100 text-[9px] font-bold text-emerald-700">
+                  ✓
+                </span>
+                <span>{OUTCOME_LABELS[decision.outcome] ?? decision.outcome}</span>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {isAgent && (
           <span className="text-[11px] font-medium text-slate-700">
             Nexo Assist{" "}
-            <span className="rounded bg-slate-100 px-1 text-[9px] font-semibold text-slate-500">
-              IA
-            </span>
+            <span className="rounded bg-slate-100 px-1 text-[9px] font-semibold text-slate-500">IA</span>
           </span>
         )}
         {isAnalyst && (
           <span className="text-[11px] font-medium text-emerald-700">
             {message.senderName ?? "Analista"}{" "}
-            <span className="rounded bg-emerald-50 px-1 text-[9px] font-semibold text-emerald-600">
-              Suporte N2
-            </span>
+            <span className="rounded bg-emerald-50 px-1 text-[9px] font-semibold text-emerald-600">Suporte N2</span>
           </span>
         )}
 
@@ -142,9 +137,16 @@ export function MessageBubble({
           />
         )}
 
-        <span className="text-[10px] text-slate-400">
-          {formatTime(message.createdAt)}
-        </span>
+        {decisionListingTickets && (
+          <TicketListCard
+            tickets={tickets}
+            onTalkToAnalyst={onTalkToAnalyst}
+            onAddInformation={onAddInformation}
+            onDismiss={onDismissTickets}
+          />
+        )}
+
+        <span className="text-[10px] text-slate-400">{formatTime(message.createdAt)}</span>
       </div>
     </div>
   );
