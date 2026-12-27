@@ -214,13 +214,22 @@ export default function ConsolePage() {
           <p className="text-sm font-medium text-slate-800">
             Console do analista
           </p>
-          <button
-            type="button"
-            onClick={() => router.push("/")}
-            className="rounded-lg border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
-          >
-            ← Voltar ao chat
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => router.push("/perfil")}
+              className="rounded-lg border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
+            >
+              Meu perfil
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="rounded-lg border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
+            >
+              ← Voltar ao chat
+            </button>
+          </div>
         </header>
 
         {detail && (
