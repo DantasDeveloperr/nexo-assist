@@ -16,6 +16,7 @@ const authenticatedEmployee = {
   id: "employee-123",
   name: "Funcionário de Teste",
   email: "funcionario@teste.com",
+  role: "EMPLOYEE",
 };
 
 const savedConversation = {
