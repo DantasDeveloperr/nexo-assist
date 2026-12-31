@@ -261,6 +261,52 @@ Para detalhes sobre a arquitetura do agente, veja `src/server/application/agent/
 
 ---
 
+## 🗺️ Roadmap
+
+### ✅ v1 — Concluída (Desafio Técnico)
+
+| Fase | Entrega | Status |
+|---|---|---|
+| 1 | Ambiente, auditoria, testes e build | ✅ |
+| 2 | Refatoração em componentes, contador no header, edição de rascunho, estilo de analista | ✅ |
+| 3 | Draft persistido por mensagem (`draftJson`), rastro de decisões por mensagem, `WAITING_FOR_ANALYST` | ✅ |
+| 4 | Consulta de chamados no chat, comentários em tickets, SLA no front | ✅ |
+| 5 | Console do analista (assign/release/close/analyst-messages) | ✅ |
+| 6 | Tela de Perfil com redefinição de senha e acesso para analistas | ✅ |
+
+### 🔜 v2 — Próxima evolução (Roadmap)
+
+
+gantt
+    title Nexo Assist — Roadmap v2
+    dateFormat  YYYY-MM-DD
+    axisFormat  %b
+
+    section 🧠 Agente
+    handoffSummary (resumo p/ N1)       :a1, 2027-01-01, 14d
+    Memória de longo prazo por funcionário :a2, after a1, 14d
+    Confiança calibrada + fallback      :a3, after a2, 14d
+    Base de conhecimento real (CMS)     :a4, after a3, 21d
+
+    section 🖥️ Console N1
+    Escopo por analista (scope: MINE)   :b1, 2027-01-08, 10d
+    Fila priorizada por SLA             :b2, after b1, 10d
+    Ações rápidas do analista           :b3, after b2, 10d
+    Notificações em tempo real (SSE)    :b4, after b3, 14d
+
+    section 🏢 Produção
+    Migração SQLite → PostgreSQL        :c1, 2027-01-15, 14d
+    SSO corporativo (AD/SAML)           :c2, after c1, 14d
+    Rate limiting + CSRF                :c3, after c2, 7d
+    Observabilidade (Datadog/Sentry)    :c4, after c3, 10d
+
+    section 🔒 Governança
+    Auditoria completa + tokens/latência :d1, 2027-02-01, 10d
+    Prompt injection guard              :d2, after d1, 10d
+    LGPD / retenção de dados            :d3, after d2, 14d
+
+---
+
 ## 👤 Autor
 
 **Adriano Dantas**
